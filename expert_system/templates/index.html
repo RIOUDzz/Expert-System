@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Expert System - FastTrack</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <style>
+        body { background-color: #f8f9fa; }
+        .card { margin-bottom: 20px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); }
+        .rule-item { border-left: 5px solid #0d6efd; padding-left: 10px; margin-bottom: 5px; }
+        .step-item { border-left: 5px solid #198754; padding-left: 10px; margin-bottom: 5px; }
+    </style>
+</head>
+<body>
+    <nav class="navbar navbar-dark bg-dark">
+        <div class="container">
+            <span class="navbar-brand mb-0 h1">🧠 Expert System - SI/ALORS</span>
+        </div>
+    </nav>
+
+    <div class="container mt-4">
+        <div class="row">
+            <!-- Left Column: Add Rules and Facts -->
+            <div class="col-md-6">
+                <div class="card">
+                    <div class="card-header bg-primary text-white">Ajouter une Règle</div>
+                    <div class="card-body">
+                        <form id="ruleForm">
+                            <div class="mb-3">
+                                <label class="form-label">Format: SI premise ET premise ALORS conclusion</label>
+                                <input type="text" class="form-control" id="ruleText" placeholder="SI ciel nuageux ALORS pluie" required>
+                            </div>
+                            <button type="submit" class="btn btn-primary w-100">Ajouter</button>
+                        </form>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <div class="card-header bg-success text-white">Lancer l'Inférence</div>
+                    <div class="card-body">
+                        <div class="mb-3">
+                            <label class="form-label">Faits actuels (séparés par des virgules)</label>
+                            <input type="text" class="form-control" id="factsInput" placeholder="ciel nuageux, humidité haute">
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label">Mode d'inférence</label>
+                            <select class="form-select" id="inferMode">
+                                <option value="forward">Chaînage Avant</option>
+                                <option value="backward">Chaînage Arrière</option>
+                            </select>
+                        </div>
+                        <div id="goalDiv" class="mb-3 d-none">
+                            <label class="form-label">But à prouver</label>
+                            <input type="text" class="form-control" id="goalInput" placeholder="pluie">
+                        </div>
+                        <button id="runInfer" class="btn btn-success w-100">Exécuter</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Right Column: Results and List -->
+            <div class="col-md-6">
+                <div class="card">
+                    <div class="card-header bg-secondary text-white">Base de Règles</div>
+                    <div class="card-body" style="max-height: 300px; overflow-y: auto;">
+                        <div id="ruleList">
+                            <!-- Rules will be injected here -->
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <div class="card-header bg-info text-dark">Résultats de l'inférence</div>
+                    <div class="card-body">
+                        <div id="inferResults">
+                            <p class="text-muted italic">Les résultats s'afficheront ici...</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Toggle goal input for backward chaining
+        document.getElementById('inferMode').addEventListener('change', (e) => {
+            const goalDiv = document.getElementById('goalDiv');
+            if (e.target.value === 'backward') {
+                goalDiv.classList.remove('d-none');
+            } else {
+                goalDiv.classList.add('d-none');
+            }
+        });
+
+        // Load Rules
+        async function loadRules() {
+            const resp = await fetch('/api/rules');
+            const rules = await resp.json();
+            const list = document.getElementById('ruleList');
+            list.innerHTML = '';
+            rules.forEach(r => {
+                list.innerHTML += `<div class="rule-item d-flex justify-content-between align-items-center mb-2">
+                    <span>${r.raw_text}</span>
+                    <button class="btn btn-sm btn-outline-danger" onclick="deleteRule(${r.id})">×</button>
+                </div>`;
+            });
+        }
+
+        // Add Rule
+        document.getElementById('ruleForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const text = document.getElementById('ruleText').value;
+            const resp = await fetch('/api/rules', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({text})
+            });
+            if (resp.ok) {
+                document.getElementById('ruleText').value = '';
+                loadRules();
+            } else {
+                const err = await resp.json();
+                alert(err.detail);
+            }
+        });
+
+        // Delete Rule
+        async function deleteRule(id) {
+            await fetch(`/api/rules/${id}`, {method: 'DELETE'});
+            loadRules();
+        }
+
+        // Run Inference
+        document.getElementById('runInfer').addEventListener('click', async () => {
+            const mode = document.getElementById('inferMode').value;
+            const facts = document.getElementById('factsInput').value.split(',').map(f => f.trim()).filter(f => f);
+            const goal = document.getElementById('goalInput').value;
+
+            const payload = {mode, facts};
+            if (mode === 'backward') payload.goal = goal;
+
+            const resp = await fetch('/api/infer', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(payload)
+            });
+
+            const result = await resp.json();
+            const resDiv = document.getElementById('inferResults');
+            
+            let html = '';
+            if (mode === 'forward') {
+                html += `<h6>Faits Déduits :</h6><ul>`;
+                result.derived_facts.forEach(f => {
+                    html += `<li>${f}</li>`;
+                });
+                html += `</ul>`;
+            } else {
+                html += `<h6>Résultat : ${result.success ? '<span class="text-success">PROUVÉ</span>' : '<span class="text-danger">NON PROUVÉ</span>'}</h6>`;
+            }
+
+            html += `<h6>Étapes :</h6>`;
+            result.steps.forEach(s => {
+                html += `<div class="step-item mb-1 small">${s.rule} → <b>${s.conclusion}</b></div>`;
+            });
+
+            resDiv.innerHTML = html;
+        });
+
+        loadRules();
+    </script>
+</body>
+</html>
